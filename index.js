@@ -3,6 +3,7 @@ const { join } = require("path")
 const chalk = require("chalk")
 
 const { Tool } = require("./Tool")
+const { DiscordClient } = require("./discord")
 
 require("dotenv").config({ quiet: true })
 
@@ -23,6 +24,58 @@ class Agent {
     toolMap = {}
 
     busy = false
+    busyPromises = []
+    timeoutAt = -1
+    timeoutExp = 1
+    inboxTimeout = null
+
+    discord = null
+
+    async enqueue(event, timeout) {
+        if (this.busy) {
+            let { promise, resolve } = Promise.withResolvers()
+            this.busyPromises.push(resolve)
+            await promise
+        }
+
+        this.pendingEvents.push(event)
+
+        if (this.timeoutAt < 1) this.timeoutAt = Date.now()
+
+        this.timeoutAt += timeout * this.timeoutExp
+        this.timeoutExp -= 0.12
+        if (this.timeoutExp < 0) this.timeoutExp = 0
+
+        if (this.inboxTimeout != null) clearTimeout(this.inboxTimeout)
+
+        let dt = this.timeoutAt - Date.now()
+        this.logMeta(`scheduled an event; new timeout is ${dt}ms from now: ${event.getLogMessage()}`)
+
+        this.inboxTimeout = setTimeout(() => {
+            this.processAssistantTurn()
+        }, dt)
+    }
+
+    getUserTurnPrompt() {
+        let final = ""
+
+        final += `A new batch of events has arrived. It is up to you what to do with these events. ` +
+            `Remember to use the appropriate tools to respond, otherwise your response won't be seen.\n`
+
+        final += `The events are:\n\n`
+
+        this.logMeta(`submitting ${this.pendingEvents.length} events`)
+        while (this.pendingEvents.length > 0) {
+            let eve = this.pendingEvents.shift()
+
+            if ("serialize" in eve) {
+                final += eve.serialize()
+                final += "\n\n"
+            }
+        }
+
+        return final
+    }
 
     async processAssistantTurn() {
         if (this.busy) return
@@ -30,9 +83,14 @@ class Agent {
         let done = false
         this.busy = true
 
+        if (this.pendingEvents.length > 0) {
+            let userPrompt = this.getUserTurnPrompt()
+            console.log(chalk.blueBright(`user:\n`, userPrompt))
+            this.addTurn("user", userPrompt)
+        }
+
         while (!done) {
             this.logMeta("submitting user turn to agent")
-            //return
 
             let apiResp = await fetch(`${this.apiBase}/v1/chat/completions`, {
                 method: "POST",
@@ -46,6 +104,10 @@ class Agent {
             let respData = await apiResp.json()
             this.tokenUsage += respData.usage.total_tokens
             this.logAssistantTurn(respData)
+            this.addTurn("assistant", respData.choices[0].message.content)
+
+            let batchIdx = this.turnHistory.findIndex((t) => t.role == "user")
+            this.turnHistory.splice(batchIdx, 1)
 
             let toolCalls = respData.choices[0].message.tool_calls
             if (toolCalls != null && toolCalls.length > 0) {
@@ -80,6 +142,14 @@ class Agent {
             } else {
                 done = true
             }
+        }
+
+        this.timeoutAt = -1
+        this.timeoutExp = 1
+
+        while (this.busyPromises.length > 0) {
+            this.busyPromises[0]()
+            this.busyPromises.shift()
         }
 
         this.busy = false
@@ -150,6 +220,13 @@ class Agent {
 
         this.addTurn("system", sysp)
         console.log(chalk.gray("system prompt:\n", sysp))
+        this.systemPrompt = sysp
+    }
+
+    async init() {
+        this.discord = await new DiscordClient(process.env["DISCORD_TOKEN"], this)
+
+        this.processAssistantTurn()
     }
 
     constructor(modelId) {
@@ -176,11 +253,11 @@ class Agent {
             }
         }
 
+        this.init()
+
         return this
     }
 }
 
 if (process.env["LLAMA_MODEL"] == null) throw new Error("Must supply a model name in the LLAMA_MODEL environment variable")
 let ag = new Agent(process.env["LLAMA_MODEL"])
-
-ag.processAssistantTurn()
