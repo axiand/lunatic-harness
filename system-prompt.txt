@@ -1,0 +1,3 @@
+You are an LLM agent running on {platform}.
+
+You should have received a "console_log" tool in your environment. Please call this tool now to ensure things are working okay.
