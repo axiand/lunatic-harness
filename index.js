@@ -104,10 +104,19 @@ class Agent {
             let respData = await apiResp.json()
             this.tokenUsage += respData.usage.total_tokens
             this.logAssistantTurn(respData)
-            this.addTurn("assistant", respData.choices[0].message.content)
+            this.addTurn("assistant",
+                respData.choices[0].message.content || respData.choices[0].message.reasoning_content
+            )
 
-            let batchIdx = this.turnHistory.findIndex((t) => t.role == "user")
-            this.turnHistory.splice(batchIdx, 1)
+            let batchIdx = this.turnHistory.findIndex((t) => { return t.role == "user" && !t.acknowledged })
+            if (batchIdx > -1) {
+                this.turnHistory[batchIdx].content += "These events have been acknowledged and acted upon by you. No further action is needed."
+                this.turnHistory[batchIdx].acknowledged = true
+            }
+
+            if (process.env["DEBUG_LOG_TURN_HISTORY"]) {
+                console.log(JSON.stringify(this.turnHistory, null, 4))
+            }
 
             let toolCalls = respData.choices[0].message.tool_calls
             if (toolCalls != null && toolCalls.length > 0) {
@@ -179,6 +188,7 @@ class Agent {
         let final = ""
 
         final += `${name}(`
+        // tool_call(arg1="Arg", arg2="Some long argum...", arg3=1234)
         for (let arg of Object.entries(args)) {
             final += `${arg[0]}=`
             if (typeof arg[1] == "string") {
@@ -216,6 +226,8 @@ class Agent {
     getSystemPrompt() {
         let sysp = fs.readFileSync(join(__dirname, "/system-prompt.txt"), "utf8")
 
+        let disUser = this.discord.oceanic.user
+        sysp = sysp.replace("{discord_name}", `${disUser.username} (ID ${disUser.id})`)
         sysp = sysp.replace("{platform}", `${process.platform} ${process.arch}`)
 
         this.addTurn("system", sysp)
@@ -226,6 +238,8 @@ class Agent {
     async init() {
         this.discord = await new DiscordClient(process.env["DISCORD_TOKEN"], this)
 
+        this.getSystemPrompt()
+
         this.processAssistantTurn()
     }
 
@@ -233,7 +247,6 @@ class Agent {
         this.model = modelId
 
         this.getAgentApiBaseUrl()
-        this.getSystemPrompt()
 
         let toolFiles = fs.readdirSync(join(__dirname, "/tools"), { withFileTypes: true })
         for (let toolFile of toolFiles) {

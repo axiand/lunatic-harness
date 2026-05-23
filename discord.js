@@ -22,7 +22,7 @@ class DiscordClient {
         this.oceanic.on("messageCreate", async (msg) => {
             if (msg.author.id == this.oceanic.user.id) return
 
-            this.agent.enqueue(new DiscordMessageEvent(msg), 5_000)
+            this.agent.enqueue(new DiscordMessageEvent(msg), 2_500)
         })
 
         this.oceanic.connect()
@@ -37,7 +37,7 @@ class DiscordMessageEvent extends AgentEvent {
     serialize() {
         let final = ""
 
-        final += `Discord message from @${this.message.author.globalName} (ID ${this.message.author.id}) `
+        final += `Discord message from @${this.message.author.globalName ?? this.message.author.username} (ID ${this.message.author.id}) `
 
         if (this.message.inDirectMessageChannel()) {
             final += `in direct message`
@@ -54,7 +54,7 @@ class DiscordMessageEvent extends AgentEvent {
     getLogMessage() {
         let final = ""
 
-        final += `Discord message from @${this.message.author.globalName} `
+        final += `Discord message from @${this.message.author.globalName ?? this.message.author.username} `
 
         if (this.message.inDirectMessageChannel()) {
             final += `in direct message`
